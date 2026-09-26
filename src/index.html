@@ -3,11 +3,42 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MiniUBrowser</title>
+    <title>Swim Audio · 游泳耳机音频管理</title>
     <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./workspace.css">
 </head>
 <body>
     <div id="app">
+        <div class="studio">
+            <aside class="studio-sidebar" aria-label="工作区导航">
+                <div class="studio-brand"><span class="studio-logo">◖◖</span><div><strong>SWIM / AUDIO</strong><small>游泳耳机音频管理</small></div></div>
+                <div class="sidebar-label">工作区</div>
+                <nav class="studio-nav">
+                    <button class="studio-nav-item active" data-workspace="library" aria-current="page"><span class="nav-glyph">▦</span> MP3 工作区</button>
+                    <button class="studio-nav-item" data-workspace="sources"><span class="nav-glyph">⇄</span> 数据源工作区</button>
+                </nav>
+                <div class="sidebar-label sidebar-tools">已有工具</div>
+                <nav class="studio-nav"><button class="studio-nav-item" data-workspace="cosmos"><span class="nav-glyph">◉</span> 小宇宙导出</button></nav>
+                <div class="sidebar-bottom"><span class="status-led"></span><span id="sidebarDeviceStatus">设备未连接</span><small id="sidebarDeviceHint">等待接入 Walkman</small></div>
+            </aside>
+            <div class="studio-main">
+                <div class="studio-topline"><span id="workspaceBreadcrumb">工作区 / MP3 工作区</span><span class="topline-version">本地工作区 · Walkman 文件管理</span></div>
+                <section id="libraryWorkspace" class="workspace-panel">
+                    <div class="workspace-heading"><div><span class="eyebrow">LOCAL MP3 WORKSPACE</span><h1>带去水里的声音，<br><em>先在这里整理。</em></h1><p>本地音乐工作区是唯一的整理中心。试听、挑选后，在确认清单中同步到 Walkman。</p></div><div class="heading-art" aria-hidden="true"><div class="art-disc"><div class="art-center"></div></div></div></div>
+                    <div class="workspace-stats"><div><span>本地 MP3</span><strong id="localCount">—</strong><small>现有文件只读索引</small></div><div><span>设备音频</span><strong id="deviceCount">—</strong><small>真实或虚拟设备</small></div><div><span>播放列表</span><strong id="playlistCount">—</strong><small>格式待确认</small></div><div class="device-stat"><span>目标设备</span><strong id="deviceStatus">未连接</strong><small id="devicePath">虚拟 Walkman</small></div></div>
+                    <div class="section-title"><div><span class="eyebrow">YOUR LIBRARY</span><h2>音频与设备</h2><p id="localRootLabel">本地工作区：/Users/coreyzhu/Downloads/csomos</p></div><button class="quiet-button" id="refreshWorkspace">刷新目录 ↻</button></div>
+                    <div class="library-frame"><div class="library-toolbar"><div class="view-switch" role="group" aria-label="内容视图"><button class="active" data-library-view="local" aria-pressed="true">本地 MP3</button><button data-library-view="folders" aria-pressed="false">设备文件夹</button><button data-library-view="playlists" aria-pressed="false">设备播放列表</button></div><label class="workspace-search"><span aria-hidden="true">⌕</span><input id="librarySearch" type="search" placeholder="筛选当前列表" aria-label="筛选当前列表"></label></div><div class="library-columns"><div class="library-tree"><div class="tree-label" id="treeLabel">文件夹</div><div id="libraryTree">正在读取…</div></div><div class="library-results"><div id="libraryContents" aria-live="polite"></div><aside class="track-inspector" id="trackInspector"><span class="eyebrow">TRACK DETAILS</span><h3>选择一首音频</h3><p>点击音频可查看详情并在下方试听。长播客可先在播放器上定位想听的起点。</p></aside></div></div></div>
+                    <div class="sync-strip"><div><span class="eyebrow">SYNC DESK</span><h3>待同步清单 <span id="syncCount">0</span></h3><p>先挑选文件，再预览并确认；确认后才会写入或移除设备文件。</p></div><button class="btn btn-ghost" id="syncPreviewButton">查看变更预览 →</button></div>
+                </section>
+                <section id="sourcesWorkspace" class="workspace-panel" hidden>
+                    <div class="sources-heading"><span class="eyebrow">SOURCE WORKSPACE</span><h1>从各处收集，<em>只带走想听的。</em></h1><p>音频先进入本地工作区，再选择要带去 Walkman 的内容。来源原件与设备文件相互独立。</p></div>
+                    <div class="flow-steps"><div><b>01</b><span>选择来源</span></div><span class="flow-arrow">→</span><div><b>02</b><span>试听 / 转换 / 整理</span></div><span class="flow-arrow">→</span><div><b>03</b><span>同步预览</span></div></div>
+                    <div class="section-title source-title"><div><span class="eyebrow">INPUTS</span><h2>我的数据源</h2><p>从这里了解来源，已有本地 MP3 可直接回到工作区试听。</p></div><label class="workspace-search"><span aria-hidden="true">⌕</span><input id="sourceSearch" type="search" placeholder="筛选数据源" aria-label="筛选数据源"></label></div>
+                    <div class="source-layout"><div class="source-list"><button class="source-card active" data-source="local"><span class="source-icon local-icon">♫</span><span class="source-card-text"><strong>本地 MP3</strong><small>现有文件直接索引</small></span></button><button class="source-card" data-source="qq"><span class="source-icon qq-icon">♪</span><span class="source-card-text"><strong>QQ 音乐下载</strong><small>OGG 转 MP3 · 待接入</small></span></button><button class="source-card" data-source="cosmos"><span class="source-icon cosmos-icon">◉</span><span class="source-card-text"><strong>小宇宙播客</strong><small>已有导出工具</small></span></button></div><div class="source-detail" id="sourceDetail" aria-live="polite"></div></div>
+                    <div class="source-note"><strong>安全边界</strong><span>只对显式指定的 Walkman 执行确认后的 MP3 复制及选中文件移除；不覆盖已有文件，不触碰本地原件。</span></div>
+                </section>
+                <section id="cosmosWorkspace" class="workspace-panel legacy-workspace" hidden>
+                    <div class="legacy-intro"><span class="eyebrow">EXISTING TOOL</span><h1>小宇宙导出</h1><p>原有的单集筛选和 MP3 转换流程保持不变。转换完成后，后续可纳入统一的本地工作区。</p></div>
         <header class="topbar">
             <div class="brand">
                 <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -123,6 +154,10 @@
                 <div id="logContainer" class="log-container"></div>
             </section>
         </main>
+                </section>
+                <div class="audio-dock" id="audioDock"><div class="audio-dock-info"><strong id="playerTitle">尚未选择音频</strong><small id="playerHint">从本地或设备选择 MP3 试听</small></div><audio id="audioPlayer" controls preload="none"></audio><div class="player-start"><button class="btn btn-ghost" id="markStart" disabled>将当前位置设为起点</button><small id="startHint">起点只用于本轮预览，不修改文件</small></div></div>
+            </div>
+        </div>
     </div>
 
     <!-- 单集详情 -->
@@ -136,6 +171,7 @@
         </div>
     </div>
 
+    <script type="module" src="./workspace.ts"></script>
     <script type="module" src="./main.ts"></script>
 </body>
 </html>
