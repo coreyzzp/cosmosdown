@@ -306,6 +306,8 @@ export interface ProgressEvent {
   stage: string;
   outputPath: string;
   error: string;
+  bytesDone: number;
+  bytesTotal: number;
 }
 
 /** RPC 服务接口：SwimSyncService（桌面 Tauri invoke 与 Web Dev RPC 共享同一契约） */

@@ -260,7 +260,7 @@ export const AppShell: React.FC = () => {
       {
         id: 'cmd:preview-sync',
         scope: 'commands',
-        title: `打开同步确认弹窗（当前待同步 ${syncQueue.size} 项）`,
+        title: `打开写入确认弹窗（当前待写入 ${syncQueue.size} 项）`,
         subtitle: 'Ctrl/Cmd + Shift + S',
         badge: '同步',
         onSelect: () => setSyncModalOpen(true),
@@ -439,6 +439,8 @@ export const AppShell: React.FC = () => {
           error={error}
           filterMode={prefs.syncFilterMode}
           onFilterModeChange={(mode) => setPrefs(updatePrefs({ syncFilterMode: mode }))}
+          catalogSide={prefs.catalogSide}
+          onCatalogSideChange={(side) => setPrefs(updatePrefs({ catalogSide: side }))}
           sidebarWidth={prefs.sidebarWidth}
           onSidebarWidthChange={(w) => setPrefs(updatePrefs({ sidebarWidth: w }))}
           inspectorOpen={prefs.inspectorOpen}
@@ -556,7 +558,7 @@ export const AppShell: React.FC = () => {
             className={`sa-btn sa-btn-sm${syncQueue.size > 0 ? ' sa-btn-primary' : ''}`}
             onClick={() => setSyncModalOpen(true)}
           >
-            待同步 <span className="swim-num">{syncQueue.size}</span>
+            待写入 <span className="swim-num">{syncQueue.size}</span>
           </button>
         </div>
       </footer>

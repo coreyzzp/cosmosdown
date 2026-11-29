@@ -791,14 +791,15 @@ impl WalkmanSyncService {
         })
     }
 
-    /// 执行批量设备同步计划（顺序写入，保护慢速 FAT32 USB 闪存，先写临时文件再校验字节数原子重命名）
+    /// 执行批量拷贝计划（顺序写入，保护慢速 FAT32 USB 闪存，先写临时文件再校验字节数原子重命名）。
+    /// 左右目录只是拷贝关系：复制不会改本地原件，删除只删设备上点名的那一个文件。
     pub fn execute_sync<F>(
         ws: &WorkspaceConfig,
         actions: &[SyncActionItem],
         mut on_progress: F,
     ) -> Result<SyncExecuteResponse, String>
     where
-        F: FnMut(u32, u32, &str, &str),
+        F: FnMut(u32, u32, &str, &str, u64, u64),
     {
         let dev_root = Self::resolve_active_device_path(ws)?;
         let music_dir = Self::find_music_dir(&dev_root)?;
@@ -809,16 +810,63 @@ impl WalkmanSyncService {
         }
 
         let total = actions.len() as u32;
+        // 进度只统计真正要写入的字节。替换动作的 size_delta 是净增减，不能拿来当进度分母。
+        let planned_bytes: Vec<u64> = actions
+            .iter()
+            .map(|item| Self::planned_copy_bytes(&lib_root, item))
+            .collect();
+        let bytes_total: u64 = planned_bytes.iter().copied().sum();
+        let mut bytes_done: u64 = 0;
         let mut succeeded = 0u32;
         let mut failed = 0u32;
         let mut outcomes = Vec::with_capacity(actions.len());
 
         for (idx, item) in actions.iter().enumerate() {
-            on_progress(idx as u32 + 1, total, &item.action, &item.path);
+            let item_bytes = planned_bytes[idx];
+            on_progress(
+                idx as u32 + 1,
+                total,
+                &item.action,
+                &item.path,
+                bytes_done,
+                bytes_total,
+            );
+            let current = idx as u32 + 1;
             let res = match item.action.as_str() {
-                "copy_music" => Self::copy_track_to_device(&lib_root, &music_dir, &item.path, false),
-                "replace_music" => Self::copy_track_to_device(&lib_root, &music_dir, &item.path, true),
+                "copy_music" => Self::copy_track_to_device(
+                    &lib_root,
+                    &music_dir,
+                    &item.path,
+                    false,
+                    &mut |written| {
+                        on_progress(
+                            current,
+                            total,
+                            &item.action,
+                            &item.path,
+                            bytes_done.saturating_add(written).min(bytes_total),
+                            bytes_total,
+                        );
+                    },
+                ),
+                "replace_music" => Self::copy_track_to_device(
+                    &lib_root,
+                    &music_dir,
+                    &item.path,
+                    true,
+                    &mut |written| {
+                        on_progress(
+                            current,
+                            total,
+                            &item.action,
+                            &item.path,
+                            bytes_done.saturating_add(written).min(bytes_total),
+                            bytes_total,
+                        );
+                    },
+                ),
                 "remove_music" => Self::remove_file_in_dir(&music_dir, &item.path, &["mp3", "m4a", "wav", "wma"]),
+                "remove_device_folder" => Self::remove_device_folder(&music_dir, &item.path),
                 "remove_playlist" => Self::remove_device_playlist(&dev_root, &music_dir, &item.path),
                 "sync_playlist" => {
                     let stem = Path::new(&item.path)
@@ -849,6 +897,7 @@ impl WalkmanSyncService {
             match res {
                 Ok(()) => {
                     succeeded += 1;
+                    bytes_done = bytes_done.saturating_add(item_bytes);
                     outcomes.push(SyncItemOutcome {
                         action: item.action.clone(),
                         path: item.path.clone(),
@@ -858,6 +907,7 @@ impl WalkmanSyncService {
                 }
                 Err(err) => {
                     failed += 1;
+                    // 失败项不再计入已完成字节，避免进度条在出错时假装写完。
                     outcomes.push(SyncItemOutcome {
                         action: item.action.clone(),
                         path: item.path.clone(),
@@ -868,6 +918,8 @@ impl WalkmanSyncService {
             }
         }
 
+        on_progress(total, total, "done", "", bytes_done, bytes_total);
+
         Ok(SyncExecuteResponse {
             total,
             succeeded,
@@ -876,12 +928,16 @@ impl WalkmanSyncService {
         })
     }
 
-    fn copy_track_to_device(
+    fn copy_track_to_device<F>(
         lib_root: &Path,
         music_dir: &Path,
         rel_path: &str,
         allow_overwrite: bool,
-    ) -> Result<(), String> {
+        on_bytes: &mut F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(u64),
+    {
         let src = Self::safe_join_existing_file(lib_root, rel_path, &["mp3"])?;
         let dst = Self::safe_join_target_file(music_dir, rel_path)?;
         if dst.exists() && !allow_overwrite {
@@ -906,6 +962,8 @@ impl WalkmanSyncService {
             let mut reader = File::open(&src).map_err(|e| format!("打开本地音频失败: {e}"))?;
             let mut writer = File::create(&tmp).map_err(|e| format!("写入设备临时文件失败（可能空间不足）: {e}"))?;
             let mut buf = vec![0u8; 256 * 1024];
+            let mut written: u64 = 0;
+            let mut since_report: u64 = 0;
             loop {
                 let n = reader.read(&mut buf).map_err(|e| format!("读取源文件失败: {e}"))?;
                 if n == 0 {
@@ -914,7 +972,15 @@ impl WalkmanSyncService {
                 writer
                     .write_all(&buf[..n])
                     .map_err(|e| format!("写入设备失败: {e}"))?;
+                written = written.saturating_add(n as u64);
+                since_report = since_report.saturating_add(n as u64);
+                // 大约每 1MB 报一次，避免慢速 U 盘拷贝时进度条长时间不动。
+                if since_report >= 1024 * 1024 {
+                    on_bytes(written);
+                    since_report = 0;
+                }
             }
+            on_bytes(written);
             writer.sync_all().map_err(|e| format!("刷盘同步失败: {e}"))?;
             drop(writer);
 
@@ -931,6 +997,105 @@ impl WalkmanSyncService {
             let _ = fs::remove_file(&tmp);
         }
         copy_res
+    }
+
+    /// 拷贝/覆盖才有可测量的写入字节；删除不计入，避免进度条把瞬时删除伪装成大文件拷贝。
+    fn planned_copy_bytes(lib_root: &Path, item: &SyncActionItem) -> u64 {
+        match item.action.as_str() {
+            "copy_music" | "replace_music" => Self::safe_join_existing_file(lib_root, &item.path, &["mp3"])
+                .ok()
+                .and_then(|path| fs::metadata(path).ok())
+                .map(|meta| meta.len())
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    fn is_deletable_device_name(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        name.starts_with("._")
+            || lower == ".ds_store"
+            || lower == "thumbs.db"
+            || lower == "desktop.ini"
+            || lower.ends_with(".tmp")
+            || lower.ends_with(".partial")
+            || lower.ends_with(".mp3")
+            || lower.ends_with(".m4a")
+            || lower.ends_with(".wav")
+            || lower.ends_with(".wma")
+            || lower.ends_with(".m3u")
+            || lower.ends_with(".m3u8")
+    }
+
+    /// 只删除设备音乐目录里的这一个文件夹。不读本地库，也不按相对路径去做目录对齐。
+    fn remove_device_folder(music_dir: &Path, rel_folder: &str) -> Result<(), String> {
+        Self::validate_relative_path(rel_folder)?;
+        let music_canon = fs::canonicalize(music_dir).map_err(|e| format!("设备音乐目录不可用: {e}"))?;
+        let joined = music_canon.join(rel_folder);
+        let folder_canon = fs::canonicalize(&joined)
+            .map_err(|_| format!("设备上没有这个文件夹: {rel_folder}"))?;
+        if folder_canon == music_canon || !folder_canon.starts_with(&music_canon) {
+            return Err("不能删除设备音乐根目录".to_string());
+        }
+        let meta = fs::symlink_metadata(&folder_canon).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("目标不是普通文件夹".to_string());
+        }
+
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let mut blocked = Vec::new();
+        Self::collect_device_folder(&folder_canon, 0, &mut files, &mut dirs, &mut blocked)?;
+        if !blocked.is_empty() {
+            let sample = blocked.into_iter().take(3).collect::<Vec<_>>().join("、");
+            return Err(format!("文件夹里有未识别的文件，已停止，没有删除任何内容：{sample}"));
+        }
+
+        for file in &files {
+            fs::remove_file(file).map_err(|e| format!("删除失败 {}: {e}", file.display()))?;
+            Self::cleanup_apple_double(file);
+        }
+        dirs.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        for dir in &dirs {
+            let _ = fs::remove_dir(dir);
+        }
+        if folder_canon.exists() {
+            return Err("文件已删除，但文件夹里仍有内容，没有移除文件夹本身".to_string());
+        }
+        Ok(())
+    }
+
+    fn collect_device_folder(
+        dir: &Path,
+        depth: usize,
+        files: &mut Vec<PathBuf>,
+        dirs: &mut Vec<PathBuf>,
+        blocked: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if depth > 8 {
+            return Err("设备文件夹层级超过 8 层，已停止".to_string());
+        }
+        dirs.push(dir.to_path_buf());
+        let entries = fs::read_dir(dir).map_err(|e| format!("读取文件夹失败 {}: {e}", dir.display()))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            if meta.file_type().is_symlink() {
+                blocked.push(name);
+                continue;
+            }
+            if meta.is_dir() {
+                Self::collect_device_folder(&path, depth + 1, files, dirs, blocked)?;
+            } else if meta.is_file() {
+                if Self::is_deletable_device_name(&name) {
+                    files.push(path);
+                } else {
+                    blocked.push(name);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn remove_file_in_dir(base: &Path, rel_path: &str, exts: &[&str]) -> Result<(), String> {

@@ -137,6 +137,8 @@ export const ComponentLabView: React.FC = () => {
           error={scenario === 'error' ? '模拟 USB I/O 超时：/Volumes/WALKMAN 未响应' : null}
           filterMode={segDemo}
           onFilterModeChange={setSegDemo}
+          catalogSide="local"
+          onCatalogSideChange={(side) => pushLog(`切换目录页签 -> ${side}`)}
           sidebarWidth={180}
           onSidebarWidthChange={(w) => pushLog(`拖拽侧栏宽度 -> ${w}px`)}
           inspectorOpen={scenario !== 'narrow'}

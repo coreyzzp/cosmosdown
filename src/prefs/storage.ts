@@ -2,6 +2,7 @@
 
 export type WorkspaceTab = 'sync' | 'splitter' | 'playlists' | 'sources' | 'lab';
 export type SyncFilterMode = 'all' | 'local_only' | 'synced' | 'modified' | 'device_only';
+export type CatalogSide = 'local' | 'device';
 
 export interface UserPrefs {
   activeTab: WorkspaceTab;
@@ -10,6 +11,7 @@ export interface UserPrefs {
   inspectorWidth: number;
   inspectorOpen: boolean;
   syncFilterMode: SyncFilterMode;
+  catalogSide: CatalogSide;
   quickOpenLastScope: string;
   preferredDeviceId: string;
 }
@@ -23,6 +25,7 @@ const DEFAULT_PREFS: UserPrefs = {
   inspectorWidth: 290,
   inspectorOpen: true,
   syncFilterMode: 'all',
+  catalogSide: 'local',
   quickOpenLastScope: 'all',
   preferredDeviceId: '',
 };

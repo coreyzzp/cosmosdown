@@ -2,10 +2,11 @@
  * SyncPreviewModal：设备写操作预演与逐条执行反馈弹窗（批量模式：先预览、再执行、逐条反馈）。
  *
  * 行为路径：
- * - 展示本次将对目标设备（真机 `/Volumes/WALKMAN` 或虚拟沙盒）执行的每一条动作（复制音频、替换、移除音频、同步播放列表、清理 `._*` 垃圾文件）；
+ * - 展示本次将写入目标设备（真机 `/Volumes/WALKMAN` 或虚拟沙盒）的每一条动作（拷贝音频、覆盖、删除设备上的单个文件或文件夹、写入播放列表、清理 `._*` 垃圾文件）；
+ * - 左右两边只是拷贝关系：删除只作用于设备副本，不回写、不比对本地目录；
  * - 明确计算变更后的闪存占用与 Sony 90% 安全水位预警；超出总容量时阻断执行并说明原因；
  * - 用户可逐条取消勾选或全选/全不选；
- * - 执行中锁定更改，实时显示后端 `ProgressEvent` 进度（第 x/N 项）；
+ * - 执行中锁定更改。按钮内显示真实进度：有写入字节时按已写入字节，否则按已完成项数；未知总量不显示百分比；
  * - 若存在部分失败，逐条保留失败对象与具体错误，绝不用统一成功掩盖。
  *
  * 副作用：调用 `swimClient.executeSync`。
@@ -14,7 +15,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { DeviceTarget, ProgressEvent, SyncActionItem, SyncItemOutcome } from '@/gen/swim_sync';
 import type { OpenableOverlayProps } from '@/types/uiProps';
-import { evaluateSyncBudget } from '@/utils/syncModel';
+import { evaluateSyncBudget, formatWritePercent, writeProgressRatio } from '@/utils/syncModel';
 import { formatFileSize } from '@/format';
 
 export interface SyncPreviewModalProps extends OpenableOverlayProps {
@@ -31,12 +32,24 @@ export interface SyncPreviewModalProps extends OpenableOverlayProps {
 }
 
 const ACTION_LABELS: Record<string, { label: string; cls: string }> = {
-  copy_music: { label: '复制到设备', cls: 'sa-tag-blue' },
+  copy_music: { label: '拷贝到设备', cls: 'sa-tag-blue' },
   replace_music: { label: '覆盖更新', cls: 'sa-tag-amber' },
-  remove_music: { label: '从设备移除', cls: 'sa-tag-red' },
-  remove_playlist: { label: '移除设备列表', cls: 'sa-tag-red' },
+  remove_music: { label: '删除设备文件', cls: 'sa-tag-red' },
+  remove_device_folder: { label: '删除设备文件夹', cls: 'sa-tag-red' },
+  remove_playlist: { label: '删除设备列表', cls: 'sa-tag-red' },
   sync_playlist: { label: '写入播放列表', cls: 'sa-tag-green' },
   clean_junk: { label: '清理残留 ._*', cls: 'sa-tag-neutral' },
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  copy_music: '正在拷贝',
+  replace_music: '正在覆盖',
+  remove_music: '正在删除文件',
+  remove_device_folder: '正在删除文件夹',
+  remove_playlist: '正在删除列表',
+  sync_playlist: '正在写入列表',
+  clean_junk: '正在清理残留',
+  done: '写入完成',
 };
 
 export function actionKey(item: SyncActionItem): string {
@@ -87,6 +100,28 @@ export const SyncPreviewModal: React.FC<SyncPreviewModalProps> = ({
   const isRealDevice = device?.kind === 'real';
   const failedOutcomes = outcomes?.filter((o) => !o.success) ?? [];
   const succeededCount = outcomes?.filter((o) => o.success).length ?? 0;
+  const writeProgress =
+    running && liveProgress?.eventType === 'sync'
+      ? {
+          current: liveProgress.current,
+          total: liveProgress.total,
+          bytesDone: liveProgress.bytesDone,
+          bytesTotal: liveProgress.bytesTotal,
+          stage: liveProgress.stage,
+        }
+      : null;
+  const progressRatio = writeProgressRatio(writeProgress);
+  const progressLabel = (() => {
+    if (!running) return null;
+    const stage = STAGE_LABEL[liveProgress?.stage ?? ''] ?? '正在写入';
+    const count =
+      liveProgress && liveProgress.total > 0
+        ? `${liveProgress.current}/${liveProgress.total}`
+        : `${selectedActions.length} 项`;
+    const percent = progressRatio == null ? '' : `${formatWritePercent(progressRatio)} `;
+    const name = liveProgress?.title ? ` · ${liveProgress.title}` : '';
+    return `${percent}${stage} ${count}${name}`;
+  })();
 
   const handleRun = async () => {
     if (running || selectedActions.length === 0 || budget.exceedsCapacity) return;
@@ -192,10 +227,9 @@ export const SyncPreviewModal: React.FC<SyncPreviewModalProps> = ({
           {running && (
             <div className="sa-alert sa-alert-info" style={{ margin: 0 }} role="status">
               <span>
-                正在执行同步{' '}
-                {liveProgress && liveProgress.eventType === 'sync'
-                  ? `(${liveProgress.current}/${liveProgress.total})：${liveProgress.title}`
-                  : '正在顺序写入慢速 USB 存储，请勿拔出设备…'}
+                {liveProgress?.title
+                  ? `正在写入第 ${liveProgress.current}/${liveProgress.total} 项，请勿拔出设备。`
+                  : '正在连接设备并准备写入，请勿拔出设备。'}
               </span>
             </div>
           )}
@@ -274,7 +308,7 @@ export const SyncPreviewModal: React.FC<SyncPreviewModalProps> = ({
                     <label
                       key={k}
                       className="sa-row"
-                      style={{ gridTemplateColumns: '22px 96px minmax(0, 1fr) 84px' }}
+                      style={{ gridTemplateColumns: '22px 112px minmax(0, 1fr) 84px' }}
                     >
                       <input
                         type="checkbox"
@@ -320,27 +354,43 @@ export const SyncPreviewModal: React.FC<SyncPreviewModalProps> = ({
             {actions.length > 0 && (
               <button
                 type="button"
-                className="sa-btn sa-btn-primary"
+                className={`sa-btn sa-btn-primary${running ? ' sa-btn-progress' : ''}`}
                 disabled={
                   running ||
                   selectedActions.length === 0 ||
                   !device?.connected ||
                   budget.exceedsCapacity
                 }
+                aria-busy={running}
+                aria-valuemin={running && progressRatio != null ? 0 : undefined}
+                aria-valuemax={running && progressRatio != null ? 100 : undefined}
+                aria-valuenow={
+                  running && progressRatio != null ? Math.round(progressRatio * 1000) / 10 : undefined
+                }
                 title={
-                  !device?.connected
-                    ? '当前设备未连接'
-                    : budget.exceedsCapacity
-                      ? '超出设备剩余容量'
-                      : undefined
+                  running
+                    ? progressLabel ?? '正在写入'
+                    : !device?.connected
+                      ? '当前设备未连接'
+                      : budget.exceedsCapacity
+                        ? '超出设备剩余容量'
+                        : undefined
                 }
                 onClick={() => void handleRun()}
               >
-                {running
-                  ? '正在同步写入…'
-                  : isRealDevice
-                    ? `写入真机 (${selectedActions.length} 项)`
-                    : `执行沙盒同步 (${selectedActions.length} 项)`}
+                {running && (
+                  <span
+                    className={`sa-btn-progress-fill${progressRatio == null ? ' indeterminate' : ''}`}
+                    style={progressRatio == null ? undefined : { width: `${progressRatio * 100}%` }}
+                  />
+                )}
+                <span className="sa-btn-progress-label">
+                  {running
+                    ? progressLabel
+                    : isRealDevice
+                      ? `写入真机 (${selectedActions.length} 项)`
+                      : `写入沙盒 (${selectedActions.length} 项)`}
+                </span>
               </button>
             )}
           </div>

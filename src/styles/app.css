@@ -581,6 +581,81 @@ body,
   white-space: nowrap;
 }
 
+.sa-side-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sa-side-tabs button {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sa-text-3);
+  font-family: var(--sa-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sa-side-tabs button.active {
+  background: var(--sa-accent-soft);
+  color: var(--sa-accent);
+}
+
+.sa-tree-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--sa-text-3);
+}
+
+.sa-tree-foot {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--sa-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.swim-overlay .sa-btn-progress {
+  position: relative;
+  overflow: hidden;
+  min-width: 220px;
+  justify-content: flex-start;
+}
+
+.swim-overlay .sa-btn-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+
+.swim-overlay .sa-btn-progress-fill.indeterminate {
+  width: 38%;
+  animation: sa-progress-slide 1.1s ease-in-out infinite;
+}
+
+.swim-overlay .sa-btn-progress-label {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+@keyframes sa-progress-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+
 /* ---------- 紧凑虚拟表格与数据行（ROW_H = 36px） ---------- */
 
 .sa-table-header {

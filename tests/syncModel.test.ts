@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDeviceFolderRemoval,
   buildFixedIntervalSegments,
   computeSyncDiff,
   evaluateSyncBudget,
+  folderMatches,
+  formatWritePercent,
   parseChaptersFromDescription,
   parseTimestampSec,
+  rowOnCatalogSide,
   serializeM3uPreview,
   shuffleTracks,
   subdivideLongChapters,
+  writeProgressRatio,
 } from '@/utils/syncModel';
 import { formatDuration, formatFileSize } from '@/format';
 import { currentWebUIVersion, WEB_UI_VERSIONS } from '@/version';
@@ -40,6 +45,84 @@ describe('syncModel: computeSyncDiff & evaluateSyncBudget', () => {
     );
     expect(budget.exceedsCapacity).toBe(true);
     expect(budget.exceedsSafeWatermark).toBe(true);
+  });
+
+  it('keeps local folders and device folders on separate catalog sides', () => {
+    const diff = computeSyncDiff(MOCK_LIBRARY, MOCK_DEVICE);
+    const localRows = diff.filter((row) => rowOnCatalogSide(row.status, 'local'));
+    const deviceRows = diff.filter((row) => rowOnCatalogSide(row.status, 'device'));
+
+    expect(localRows.some((row) => row.status === 'device_only')).toBe(false);
+    expect(deviceRows.some((row) => row.status === 'local_only')).toBe(false);
+    expect(localRows.map((row) => row.folder)).toEqual(
+      expect.arrayContaining(['硬核历史_切分', '投资笔记'])
+    );
+    expect(deviceRows.map((row) => row.folder)).toEqual(expect.arrayContaining(['onepiece']));
+  });
+
+  it('matches a folder without treating a same-prefix sibling as a child', () => {
+    expect(folderMatches('old/archive', 'old')).toBe(true);
+    expect(folderMatches('old', 'old')).toBe(true);
+    expect(folderMatches('old2', 'old')).toBe(false);
+    expect(folderMatches('podcast', null)).toBe(true);
+  });
+
+  it('builds a device-only folder removal and ignores files outside that folder', () => {
+    const action = buildDeviceFolderRemoval('old', [
+      { folder: 'old', size: 10 },
+      { folder: 'old/nested', size: 5 },
+      { folder: 'old2', size: 100 },
+      { folder: 'podcast', size: 7 },
+    ]);
+    expect(action).toEqual({
+      action: 'remove_device_folder',
+      path: 'old',
+      sizeDeltaBytes: -15,
+    });
+    expect(
+      evaluateSyncBudget([action], 1000, 500, 90).removeCount
+    ).toBe(1);
+  });
+
+  it('uses written bytes for copy progress and item counts only when no bytes exist', () => {
+    expect(
+      writeProgressRatio({
+        current: 1,
+        total: 2,
+        bytesDone: 25_000_000,
+        bytesTotal: 100_000_000,
+        stage: 'copy_music',
+      })
+    ).toBe(0.25);
+    expect(formatWritePercent(0.036)).toBe('3.6%');
+    expect(formatWritePercent(0.25)).toBe('25%');
+    expect(
+      writeProgressRatio({
+        current: 1,
+        total: 4,
+        bytesDone: 0,
+        bytesTotal: 0,
+        stage: 'remove_device_folder',
+      })
+    ).toBe(0);
+    expect(
+      writeProgressRatio({
+        current: 4,
+        total: 4,
+        bytesDone: 0,
+        bytesTotal: 0,
+        stage: 'done',
+      })
+    ).toBe(1);
+    expect(
+      writeProgressRatio({
+        current: 0,
+        total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+        stage: 'copy_music',
+      })
+    ).toBeNull();
   });
 
   it('triggers 90% watermark warning before physical overflow', () => {

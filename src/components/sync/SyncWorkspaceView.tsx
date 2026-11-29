@@ -1,11 +1,12 @@
 /**
- * SyncWorkspaceView：本地 MP3 工作区与 Walkman 设备双向比对与同步主视图。
+ * SyncWorkspaceView：本地 MP3 工作区与 Walkman 设备的拷贝工作台。
  *
  * 行为路径：
- * - 左栏：文件夹树过滤（支持拖宽、记忆宽度、一键过滤文件夹）；
- * - 中栏：虚拟滚动差异表格（`ROW_H = 36` 与 CSS `--sa-row-h` 同源），支持按差异状态分段切换（全部 / 待同步 / 已同步 / 大小不同 / 仅在设备）+ InputFilter 关键字过滤；
+ * - 左栏用「本地库 / 设备」两个页签分开显示目录。本地可以有多层子目录，设备只有一层；两边只是拷贝关系，不按目录对齐；
+ * - 中栏：虚拟滚动文件表（`ROW_H = 36` 与 CSS `--sa-row-h` 同源）。本地页签看待拷贝 / 已在两边 / 大小不同，设备页签看设备上已有的文件；
  * - 单击选中查看详情，双击直接试听；超大文件（> 250 MB）自动显示「送去切分」快捷按钮；
- * - 右栏：曲目检查器，提供试听、加入/取消同步清单、送入音频切分器、加入当前播放列表草稿；
+ * - 右栏：曲目检查器，提供试听、加入/取消拷贝清单、送入音频切分器、加入当前播放列表草稿；
+ * - 设备页签可把整个文件夹加入删除清单。删除只作用于设备副本，不回看本地目录，也不删除本地文件；
  * - 检测到设备上存在 macOS `._*` AppleDouble 或 `.partial/.tmp` 垃圾文件时，提供一键加入清理队列。
  *
  * 副作用：监听虚拟滚动容器 scroll 与 ResizeObserver 容器高度变化。
@@ -18,10 +19,15 @@ import type {
   SyncActionItem,
   SyncDiffItem,
 } from '@/gen/swim_sync';
-import type { SyncFilterMode } from '@/prefs/storage';
+import type { CatalogSide, SyncFilterMode } from '@/prefs/storage';
 import { InputFilter } from '@/components/common/InputFilter';
 import { SegmentedControl } from '@/components/common/SegmentedControl';
-import { computeSyncDiff } from '@/utils/syncModel';
+import {
+  buildDeviceFolderRemoval,
+  computeSyncDiff,
+  folderMatches,
+  rowOnCatalogSide,
+} from '@/utils/syncModel';
 import { formatFileSize } from '@/format';
 
 /** 虚拟滚动行高常量（必须与 styles/app.css 中 `--sa-row-h: 36px` 严格同源） */
@@ -35,6 +41,8 @@ export interface SyncWorkspaceViewProps {
   error: string | null;
   filterMode: SyncFilterMode;
   onFilterModeChange: (mode: SyncFilterMode) => void;
+  catalogSide: CatalogSide;
+  onCatalogSideChange: (side: CatalogSide) => void;
   sidebarWidth: number;
   onSidebarWidthChange: (w: number) => void;
   inspectorOpen: boolean;
@@ -50,9 +58,9 @@ export interface SyncWorkspaceViewProps {
 }
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  local_only: { label: '待同步 (仅本地)', cls: 'sa-tag-blue' },
-  synced: { label: '已同步', cls: 'sa-tag-green' },
-  modified: { label: '大小不一致', cls: 'sa-tag-amber' },
+  local_only: { label: '待拷贝', cls: 'sa-tag-blue' },
+  synced: { label: '两边都有', cls: 'sa-tag-green' },
+  modified: { label: '大小不同', cls: 'sa-tag-amber' },
   device_only: { label: '仅在设备', cls: 'sa-tag-neutral' },
 };
 
@@ -63,6 +71,8 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
   error,
   filterMode,
   onFilterModeChange,
+  catalogSide,
+  onCatalogSideChange,
   sidebarWidth,
   onSidebarWidthChange,
   inspectorOpen,
@@ -76,7 +86,21 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
   onChangeLibraryRoot,
   onRefresh,
 }) => {
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [selectedBySide, setSelectedBySide] = useState<Record<CatalogSide, string | null>>({
+    local: null,
+    device: null,
+  });
+  const selectedFolder = selectedBySide[catalogSide];
+  const setSelectedFolder = (folder: string | null) => {
+    setSelectedBySide((prev) => ({ ...prev, [catalogSide]: folder }));
+  };
+  const switchCatalogSide = (side: CatalogSide) => {
+    if (side === catalogSide) return;
+    onCatalogSideChange(side);
+    if (filterMode === 'local_only' || filterMode === 'device_only') {
+      onFilterModeChange('all');
+    }
+  };
   const [folderFilter, setFolderFilter] = useState('');
   const [trackFilter, setTrackFilter] = useState('');
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -107,34 +131,30 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
     return c;
   }, [allDiff]);
 
-  const allFolders = useMemo(() => {
-    const set = new Set<string>([
-      ...(library?.folders ?? []),
-      ...(device?.musicFolders ?? []),
-    ]);
-    return [...set].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  }, [library, device]);
+  const sideRows = useMemo(
+    () => allDiff.filter((row) => rowOnCatalogSide(row.status, catalogSide)),
+    [allDiff, catalogSide]
+  );
+
+  const sideFolders = useMemo(() => {
+    const names = catalogSide === 'local' ? library?.folders ?? [] : device?.musicFolders ?? [];
+    return [...names].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  }, [catalogSide, library, device]);
 
   const visibleFolders = useMemo(() => {
     const q = folderFilter.trim().toLowerCase();
-    return q ? allFolders.filter((f) => f.toLowerCase().includes(q)) : allFolders;
-  }, [allFolders, folderFilter]);
+    return q ? sideFolders.filter((f) => f.toLowerCase().includes(q)) : sideFolders;
+  }, [sideFolders, folderFilter]);
 
   const filteredRows = useMemo(() => {
     const q = trackFilter.trim().toLowerCase();
-    return allDiff.filter((row) => {
+    return sideRows.filter((row) => {
       if (filterMode !== 'all' && row.status !== filterMode) return false;
-      if (
-        selectedFolder &&
-        row.folder !== selectedFolder &&
-        !row.folder.startsWith(`${selectedFolder}/`)
-      ) {
-        return false;
-      }
+      if (!folderMatches(row.folder, selectedFolder)) return false;
       if (q && !row.path.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [allDiff, filterMode, selectedFolder, trackFilter]);
+  }, [sideRows, filterMode, selectedFolder, trackFilter]);
 
   const selectedItem: SyncDiffItem | null = useMemo(
     () => allDiff.find((r) => r.path === selectedPath) ?? filteredRows[0] ?? null,
@@ -183,25 +203,57 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
   };
 
   const junkFiles = device?.junkFiles ?? [];
+  const selectedDeviceFolderBytes = useMemo(() => {
+    if (catalogSide !== 'device' || !selectedFolder) return 0;
+    return (device?.musicFiles ?? [])
+      .filter((file) => folderMatches(file.folder, selectedFolder))
+      .reduce((sum, file) => sum + file.size, 0);
+  }, [catalogSide, selectedFolder, device]);
+  const queueDeviceFolderRemoval = () => {
+    if (!selectedFolder) return;
+    onBatchQueueActions([
+      buildDeviceFolderRemoval(selectedFolder, device?.musicFiles ?? []),
+    ]);
+    onOpenSyncPreview();
+  };
 
   return (
     <div className="sa-body">
       {/* 左栏：文件夹树 */}
       <aside className="sa-pane-left" style={{ width: sidebarWidth }} aria-label="目录筛选">
         <div className="sa-tree-head">
-          <span>目录分类</span>
+          <div className="sa-side-tabs" role="tablist" aria-label="目录来源">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={catalogSide === 'local'}
+              className={catalogSide === 'local' ? 'active' : ''}
+              onClick={() => switchCatalogSide('local')}
+            >
+              本地库
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={catalogSide === 'device'}
+              className={catalogSide === 'device' ? 'active' : ''}
+              onClick={() => switchCatalogSide('device')}
+            >
+              设备
+            </button>
+          </div>
           <span className="swim-num" style={{ fontSize: 11, color: 'var(--sa-text-3)' }}>
-            {allFolders.length}
+            {sideFolders.length}
           </span>
         </div>
         <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--sa-border)' }}>
           <InputFilter
             value={folderFilter}
             onChange={setFolderFilter}
-            placeholder="过滤文件夹…"
+            placeholder={catalogSide === 'local' ? '过滤本地文件夹…' : '过滤设备文件夹…'}
             compact
             matchCount={visibleFolders.length}
-            totalCount={allFolders.length}
+            totalCount={sideFolders.length}
           />
         </div>
         <div className="sa-tree-scroll">
@@ -210,21 +262,47 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
             className={`sa-tree-item${selectedFolder === null ? ' active' : ''}`}
             onClick={() => setSelectedFolder(null)}
           >
-            <span className="sa-tree-label">全部目录</span>
-            <span className="swim-num">{allDiff.length}</span>
+            <span className="sa-tree-label">
+              {catalogSide === 'local' ? '全部本地目录' : '全部设备目录'}
+            </span>
+            <span className="swim-num">{sideRows.length}</span>
           </button>
-          {visibleFolders.map((folder) => (
-            <button
-              key={folder}
-              type="button"
-              className={`sa-tree-item${selectedFolder === folder ? ' active' : ''}`}
-              title={folder}
-              onClick={() => setSelectedFolder(folder)}
-            >
-              <span className="sa-tree-label">▸ {folder}</span>
-            </button>
-          ))}
+          {visibleFolders.length === 0 ? (
+            <div className="sa-tree-empty">
+              {catalogSide === 'local' ? '本地库还没有子目录' : '设备上还没有文件夹'}
+            </div>
+          ) : (
+            visibleFolders.map((folder) => (
+              <button
+                key={folder}
+                type="button"
+                className={`sa-tree-item${selectedFolder === folder ? ' active' : ''}`}
+                title={folder}
+                onClick={() => setSelectedFolder(folder)}
+              >
+                <span className="sa-tree-label">
+                  {catalogSide === 'local' && folder.includes('/') ? '└ ' : '▸ '}
+                  {folder}
+                </span>
+              </button>
+            ))
+          )}
         </div>
+        {catalogSide === 'device' && selectedFolder && (
+          <div className="sa-tree-foot">
+            <button
+              type="button"
+              className="sa-btn sa-btn-danger sa-btn-sm"
+              title="只删除设备上的这个文件夹，不影响本地库"
+              onClick={queueDeviceFolderRemoval}
+            >
+              删除此文件夹
+            </button>
+            <span className="swim-num">
+              {selectedDeviceFolderBytes > 0 ? formatFileSize(selectedDeviceFolderBytes) : '空'}
+            </span>
+          </div>
+        )}
       </aside>
 
       <div
@@ -238,16 +316,24 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
       <main className="sa-pane-main">
         <div className="sa-toolbar">
           <SegmentedControl
-            ariaLabel="同步差异状态过滤"
+            ariaLabel="拷贝状态过滤"
             value={filterMode}
             onChange={onFilterModeChange}
-            options={[
-              { value: 'all', label: '全部', count: counts.all },
-              { value: 'local_only', label: '待同步', count: counts.local_only },
-              { value: 'synced', label: '已同步', count: counts.synced },
-              { value: 'modified', label: '有差异', count: counts.modified },
-              { value: 'device_only', label: '仅在设备', count: counts.device_only },
-            ]}
+            options={
+              catalogSide === 'local'
+                ? [
+                    { value: 'all', label: '全部', count: counts.all - counts.device_only },
+                    { value: 'local_only', label: '待拷贝', count: counts.local_only },
+                    { value: 'synced', label: '两边都有', count: counts.synced },
+                    { value: 'modified', label: '大小不同', count: counts.modified },
+                  ]
+                : [
+                    { value: 'all', label: '全部', count: counts.all - counts.local_only },
+                    { value: 'device_only', label: '仅在设备', count: counts.device_only },
+                    { value: 'synced', label: '两边都有', count: counts.synced },
+                    { value: 'modified', label: '大小不同', count: counts.modified },
+                  ]
+            }
           />
 
           <InputFilter
@@ -267,24 +353,46 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
             >
               更换本地库
             </button>
-            <button
-              type="button"
-              className="sa-btn sa-btn-sm"
-              disabled={filteredRows.filter((r) => r.status === 'local_only').length === 0}
-              title="将当前筛选结果中不超 250MB 的待同步曲目批量加入清单"
-              onClick={() => {
-                const candidates = filteredRows
-                  .filter((r) => r.status === 'local_only' && r.localSize <= LARGE_FILE_THRESHOLD)
-                  .map((r) => ({
-                    action: 'copy_music',
-                    path: r.path,
-                    sizeDeltaBytes: r.localSize,
-                  }));
-                onBatchQueueActions(candidates);
-              }}
-            >
-              全选待同步
-            </button>
+            {catalogSide === 'local' ? (
+              <button
+                type="button"
+                className="sa-btn sa-btn-sm"
+                disabled={filteredRows.filter((r) => r.status === 'local_only').length === 0}
+                title="把当前筛选里不超过 250MB 的本地文件加入拷贝清单"
+                onClick={() => {
+                  const candidates = filteredRows
+                    .filter((r) => r.status === 'local_only' && r.localSize <= LARGE_FILE_THRESHOLD)
+                    .map((r) => ({
+                      action: 'copy_music',
+                      path: r.path,
+                      sizeDeltaBytes: r.localSize,
+                    }));
+                  onBatchQueueActions(candidates);
+                }}
+              >
+                全选待拷贝
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="sa-btn sa-btn-sm"
+                disabled={filteredRows.filter((r) => r.deviceSize > 0).length === 0}
+                title="只把当前筛选里的设备文件加入删除清单，不删除本地文件"
+                onClick={() => {
+                  onBatchQueueActions(
+                    filteredRows
+                      .filter((r) => r.deviceSize > 0)
+                      .map((r) => ({
+                        action: 'remove_music',
+                        path: r.path,
+                        sizeDeltaBytes: -r.deviceSize,
+                      }))
+                  );
+                }}
+              >
+                全选设备文件删除
+              </button>
+            )}
             {junkFiles.length > 0 && (
               <button
                 type="button"
@@ -309,7 +417,7 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
               onClick={onOpenSyncPreview}
               title="预览并确认同步计划 (Ctrl/Cmd + Shift + S)"
             >
-              预览同步 ({queuedKeys.size})
+              预览写入 ({queuedKeys.size})
             </button>
           </div>
         </div>
@@ -344,13 +452,20 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
             </div>
           ) : allDiff.length === 0 ? (
             <div className="sa-state-box">
-              <h3>工作区与设备目前还没有 MP3 音频</h3>
-              <p>可前往「数据源导入」从 QQ 音乐或小宇宙导入音频，或点击右上角更换本地工作区目录。</p>
+              <h3>{catalogSide === 'local' ? '本地库还没有 MP3' : '设备上还没有音频'}</h3>
+              <p>
+                {catalogSide === 'local'
+                  ? '可前往「数据源导入」导入音频，或更换本地库目录。'
+                  : '把本地库里的文件拷过去之后，会显示在这里。'}
+              </p>
             </div>
           ) : filteredRows.length === 0 ? (
             <div className="sa-state-box">
               <h3>当前筛选条件下没有匹配曲目</h3>
-              <p>已启用筛选（目录：{selectedFolder ?? '全部'}，状态：{filterMode}）</p>
+              <p>
+                已启用筛选（{catalogSide === 'local' ? '本地' : '设备'}目录：
+                {selectedFolder ?? '全部'}，状态：{filterMode}）
+              </p>
               <button
                 type="button"
                 className="sa-btn"
@@ -394,7 +509,11 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
                       <input
                         type="checkbox"
                         checked={isQueued}
-                        aria-label={`加入同步计划: ${row.name}`}
+                        aria-label={
+                          act.action === 'remove_music'
+                            ? `加入设备删除清单: ${row.name}`
+                            : `加入拷贝清单: ${row.name}`
+                        }
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => onToggleAction(act)}
                       />
@@ -519,12 +638,12 @@ export const SyncWorkspaceView: React.FC<SyncWorkspaceViewProps> = ({
                   {queuedKeys.has(
                     `${defaultActionForRow(selectedItem).action}:${selectedItem.path}`
                   )
-                    ? '移出待同步清单'
+                    ? '移出写入清单'
                     : selectedItem.status === 'local_only'
-                      ? '+ 加入待同步到设备'
+                      ? '+ 拷贝到设备'
                       : selectedItem.status === 'modified'
-                        ? '↻ 标记用本地版本覆盖设备'
-                        : '− 标记从设备移除'}
+                        ? '↻ 用本地文件覆盖设备'
+                        : '− 删除设备上的这个文件'}
                 </button>
 
                 {selectedItem.localSize > 0 && library && (

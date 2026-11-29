@@ -72,6 +72,74 @@ export function computeSyncDiff(
   return rows;
 }
 
+export type CatalogSide = 'local' | 'device';
+
+/** 本地页签不混入「仅在设备」的文件，设备页签不混入「仅在本地」的文件。 */
+export function rowOnCatalogSide(status: string, side: CatalogSide): boolean {
+  if (side === 'local') return status !== 'device_only';
+  return status !== 'local_only';
+}
+
+/** 选中文件夹时包含它自己和更深的子目录；未选中则不过滤。 */
+export function folderMatches(folder: string, selected: string | null): boolean {
+  if (!selected) return true;
+  return folder === selected || folder.startsWith(`${selected}/`);
+}
+
+/**
+ * 设备文件夹删除只覆盖这一层里的设备文件。
+ * 不读取本地目录，也不因为「两边路径不一致」去改本地库。
+ */
+export function buildDeviceFolderRemoval(
+  folder: string,
+  files: ReadonlyArray<{ folder: string; size: number }>
+): SyncActionItem {
+  let bytes = 0;
+  for (const file of files) {
+    if (file.folder === folder || file.folder.startsWith(`${folder}/`)) {
+      bytes += file.size;
+    }
+  }
+  return {
+    action: 'remove_device_folder',
+    path: folder,
+    sizeDeltaBytes: -bytes,
+  };
+}
+
+export interface WriteProgressInput {
+  current: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+  stage: string;
+}
+
+/**
+ * 写入进度比例。有字节总量时用已写入字节；没有（例如只在删文件夹）时用已完成项数。
+ * 无法得知总量时返回 null，调用方应显示不确定进度，而不是造一个百分比。
+ */
+export function writeProgressRatio(progress: WriteProgressInput | null): number | null {
+  if (!progress) return null;
+  if (progress.bytesTotal > 0) {
+    const ratio = progress.bytesDone / progress.bytesTotal;
+    return Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
+  }
+  if (progress.total > 0) {
+    const finished = progress.stage === 'done' ? progress.total : Math.max(0, progress.current - 1);
+    const ratio = finished / progress.total;
+    return Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : null;
+  }
+  return null;
+}
+
+/** 不足 10% 时保留一位小数，让大文件刚开始写时进度不是长时间停在 0%。 */
+export function formatWritePercent(ratio: number): string {
+  const pct = ratio * 100;
+  if (pct > 0 && pct < 10) return `${pct.toFixed(1)}%`;
+  return `${Math.floor(pct)}%`;
+}
+
 export interface SyncBudgetSummary {
   copyCount: number;
   removeCount: number;
@@ -100,7 +168,13 @@ export function evaluateSyncBudget(
   for (const item of actions) {
     netDeltaBytes += item.sizeDeltaBytes;
     if (item.action === 'copy_music' || item.action === 'replace_music') copyCount++;
-    else if (item.action === 'remove_music' || item.action === 'remove_playlist') removeCount++;
+    else if (
+      item.action === 'remove_music' ||
+      item.action === 'remove_playlist' ||
+      item.action === 'remove_device_folder'
+    ) {
+      removeCount++;
+    }
     else if (item.action === 'clean_junk') junkCount++;
     else if (item.action === 'sync_playlist') playlistCount++;
   }

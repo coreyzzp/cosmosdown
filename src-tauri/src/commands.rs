@@ -153,8 +153,14 @@ pub async fn execute_sync(
     }
     let actions = request.actions;
     tokio::task::spawn_blocking(move || {
-        WalkmanSyncService::execute_sync(&ws, &actions, |cur, total, action, path| {
-            let pct = if total > 0 { (cur * 100) / total } else { 0 };
+        WalkmanSyncService::execute_sync(&ws, &actions, |cur, total, action, path, bytes_done, bytes_total| {
+            let pct = if bytes_total > 0 {
+                ((bytes_done.saturating_mul(100)) / bytes_total).min(100) as u32
+            } else if total > 0 {
+                (cur.saturating_mul(100)) / total
+            } else {
+                0
+            };
             emit_progress(
                 &app,
                 ProgressEvent {
@@ -167,6 +173,8 @@ pub async fn execute_sync(
                     stage: action.to_string(),
                     output_path: String::new(),
                     error: String::new(),
+                    bytes_done,
+                    bytes_total,
                 },
             );
         })
@@ -205,6 +213,8 @@ pub async fn split_audio(
                     stage: format!("片段 {cur}/{total}"),
                     output_path: String::new(),
                     error: String::new(),
+                    bytes_done: 0,
+                    bytes_total: 0,
                 },
             );
         })
@@ -280,6 +290,8 @@ pub async fn import_external_files(
                     stage: format!("转码导入 {cur}/{total}"),
                     output_path: String::new(),
                     error: String::new(),
+                    bytes_done: 0,
+                    bytes_total: 0,
                 },
             );
         })

@@ -379,4 +379,6 @@ pub struct ProgressEvent {
     pub stage: String,
     pub output_path: String,
     pub error: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
 }
