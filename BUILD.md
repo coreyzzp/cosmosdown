@@ -34,10 +34,21 @@ npm run dev
 ## 打包
 
 ```bash
-npm run tauri:build
+pnpm tauri:build
 ```
 
 产物在 `src-tauri/target/release/bundle/`。
+
+## 一键构建并安装（macOS）
+
+构建 release，把 `SwimAudio.app` 装到「应用程序」并打开：
+
+```bash
+pnpm app:install
+# 或 ./scripts/build-install.sh
+```
+
+只安装不打开：`OPEN_APP=0 pnpm app:install`。改安装位置：`INSTALL_DIR="$HOME/Applications" pnpm app:install`。若应用正在运行会先退出；退不掉则停止，不会强制结束正在写入设备的进程。
 
 ## 图标
 
