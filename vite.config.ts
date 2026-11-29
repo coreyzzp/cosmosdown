@@ -1,15 +1,54 @@
 import { defineConfig, type Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 import { copyToWalkman, removeFromWalkman, scanWalkman, validateWalkmanRoot } from './scripts/walkman-dev.mjs';
 import { LOCAL_ROOT, scanLocal, serveAudio } from './scripts/workspace-dev.mjs';
+import { createSwimDevRpcState } from './scripts/dev-rpc.mjs';
 
 function walkmanDevPlugin(): Plugin {
   const deviceRoot = () => process.env.WALKMAN_DEV_ROOT || resolve(__dirname, '.dev/walkman');
   const libraryRoot = () => process.env.MP3_WORKSPACE_ROOT || LOCAL_ROOT;
+  const devRpc = createSwimDevRpcState(__dirname);
+
   return {
     name: 'walkman-workspace-dev',
     apply: 'serve',
     configureServer(server) {
+      // 统一 Protobuf RPC Web 网关（供纯浏览器开发与 Component Lab 使用）
+      server.middlewares.use('/__rpc/', async (request, response) => {
+        response.setHeader('Content-Type', 'application/json; charset=utf-8');
+        response.setHeader('Cache-Control', 'no-store');
+        if (request.method !== 'POST') {
+          response.statusCode = 405;
+          response.end(JSON.stringify({ error: 'Method Not Allowed' }));
+          return;
+        }
+        try {
+          const method = (request.url || '').split('?')[0].replace(/^\/+/, '');
+          let body = '';
+          for await (const chunk of request) {
+            body += chunk;
+            if (body.length > 512 * 1024) throw new Error('RPC payload too large');
+          }
+          const payload = body ? JSON.parse(body) : {};
+          const result = await devRpc.handleRpc(method, payload);
+          response.end(JSON.stringify(result));
+        } catch (error) {
+          response.statusCode = 400;
+          response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        }
+      });
+
+      server.middlewares.use('/__stream', async (request, response) => {
+        try {
+          await devRpc.serveStream(request, response);
+        } catch (error) {
+          response.statusCode = 404;
+          response.end(String(error));
+        }
+      });
+
+      // 保留旧测试端点兼容
       server.middlewares.use('/__dev/library', async (request, response) => {
         response.setHeader('Content-Type', 'application/json; charset=utf-8');
         response.setHeader('Cache-Control', 'no-store');
@@ -59,9 +98,24 @@ function walkmanDevPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [walkmanDevPlugin()],
+  plugins: [react(), walkmanDevPlugin()],
   root: 'src',
   base: './',
-  build: { outDir: '../dist', emptyOutDir: true, rollupOptions: { input: resolve(__dirname, 'src/index.html') } },
-  server: { port: 1420, strictPort: true, host: '127.0.0.1' },
+  resolve: {
+    alias: {
+      '@': resolve(__dirname, 'src'),
+    },
+  },
+  build: {
+    outDir: '../dist',
+    emptyOutDir: true,
+    rollupOptions: {
+      input: resolve(__dirname, 'src/index.html'),
+    },
+  },
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: '127.0.0.1',
+  },
 });

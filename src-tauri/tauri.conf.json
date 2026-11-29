@@ -1,6 +1,6 @@
 {
-  "productName": "MiniUBrowser",
-  "version": "1.0.0",
+  "productName": "SwimAudio",
+  "version": "0.1.1",
   "identifier": "com.corey.miniubrowser",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -11,11 +11,11 @@
   "app": {
     "windows": [
       {
-        "title": "MiniUBrowser - 小宇宙音频导出",
-        "width": 1180,
-        "height": 800,
-        "minWidth": 860,
-        "minHeight": 600,
+        "title": "Swim Audio · Walkman 同步与音频工作台",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 640,
         "resizable": true,
         "fullscreen": false,
         "decorations": true

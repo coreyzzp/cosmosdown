@@ -1,33 +1,40 @@
 {
   "name": "miniubrowser",
-  "version": "1.0.0",
-  "description": "a multi platform mini univer inner content extractor",
+  "version": "0.1.1",
+  "description": "Swim Audio · Sony Walkman 音频同步、长播客切分与播放列表管理工作台",
   "private": true,
+  "packageManager": "pnpm@10.12.1",
   "scripts": {
+    "codegen": "node scripts/codegen.mjs",
     "dev": "vite",
-    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "vitest run && node --test tests/*.test.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "test": "jest",
     "clean": "rimraf dist src-tauri/target"
   },
   "author": "corey",
   "license": "ISC",
-  "devDependencies": {
-    "@tauri-apps/cli": "^2.1.0",
-    "@types/jest": "^29.5.8",
-    "@types/node": "^20.10.0",
-    "jest": "^29.7.0",
-    "rimraf": "^5.0.10",
-    "ts-jest": "^29.1.1",
-    "typescript": "^5.3.2",
-    "vite": "^6.0.0"
-  },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",
     "@tauri-apps/plugin-dialog": "^2.2.0",
-    "@tauri-apps/plugin-shell": "^2.2.0"
+    "@tauri-apps/plugin-shell": "^2.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "@types/node": "^20.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "rimraf": "^5.0.10",
+    "typescript": "^5.3.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8"
   }
 }

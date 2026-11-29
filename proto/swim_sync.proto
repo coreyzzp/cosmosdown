@@ -1,0 +1,328 @@
+syntax = "proto3";
+
+package swimsync.v1;
+
+// 工作区与同步全局配置
+message WorkspaceConfig {
+  string library_root = 1;
+  string active_device_id = 2;
+  string qq_music_root = 3;
+  string netease_music_root = 4;
+  string audio_quality = 5;
+  uint32 max_concurrent_tasks = 6;
+  string playlist_write_mode = 7;
+}
+
+// 设备目标（真机挂载卷 / 虚拟测试目录 / 自定义路径）
+message DeviceTarget {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  string root_path = 4;
+  string model = 5;
+  string firmware = 6;
+  bool connected = 7;
+  uint64 total_bytes = 8;
+  uint64 used_bytes = 9;
+  uint64 free_bytes = 10;
+  uint32 max_full_percent = 11;
+}
+
+message ListDevicesResponse {
+  repeated DeviceTarget devices = 1;
+  string active_device_id = 2;
+}
+
+message SelectDeviceRequest {
+  string device_id = 1;
+  string custom_path = 2;
+}
+
+// 音频或列表文件条目
+message AudioEntry {
+  string path = 1;
+  string name = 2;
+  string folder = 3;
+  uint64 size = 4;
+  int64 modified_ms = 5;
+  double duration_sec = 6;
+}
+
+// 设备上的残留垃圾文件（macOS AppleDouble ._* 或中断 .partial/.tmp）
+message JunkEntry {
+  string path = 1;
+  string kind = 2;
+  uint64 size = 3;
+}
+
+// 播放列表摘要
+message PlaylistSummary {
+  string name = 1;
+  string file_name = 2;
+  string location = 3;
+  string relative_path = 4;
+  uint32 track_count = 5;
+  uint64 size_bytes = 6;
+}
+
+// 本地 MP3 工作区快照
+message LibrarySnapshot {
+  string root_path = 1;
+  repeated string folders = 2;
+  repeated AudioEntry files = 3;
+  repeated PlaylistSummary playlists = 4;
+}
+
+// Walkman 设备完整快照
+message DeviceSnapshot {
+  DeviceTarget target = 1;
+  repeated string music_folders = 2;
+  repeated AudioEntry music_files = 3;
+  repeated PlaylistSummary playlists = 4;
+  repeated JunkEntry junk_files = 5;
+}
+
+// 本地与设备同步差异条目
+message SyncDiffItem {
+  string path = 1;
+  string name = 2;
+  string folder = 3;
+  string status = 4;
+  uint64 local_size = 5;
+  uint64 device_size = 6;
+}
+
+// 单条待执行的设备同步动作
+message SyncActionItem {
+  string action = 1;
+  string path = 2;
+  int64 size_delta_bytes = 3;
+}
+
+message SyncExecuteRequest {
+  string device_root = 1;
+  repeated SyncActionItem actions = 2;
+}
+
+message SyncItemOutcome {
+  string action = 1;
+  string path = 2;
+  bool success = 3;
+  string error = 4;
+}
+
+message SyncExecuteResponse {
+  uint32 total = 1;
+  uint32 succeeded = 2;
+  uint32 failed = 3;
+  repeated SyncItemOutcome outcomes = 4;
+}
+
+// 章节或切分片段描述
+message ChapterSegment {
+  uint32 index = 1;
+  string title = 2;
+  double start_sec = 3;
+  double end_sec = 4;
+  double duration_sec = 5;
+  uint32 level = 6;
+}
+
+message ProbeAudioRequest {
+  string source_path = 1;
+  string fallback_description = 2;
+}
+
+// 音频探测与自动识别章节结果
+message AudioProbeInfo {
+  string source_path = 1;
+  string file_name = 2;
+  string format_name = 3;
+  string codec_name = 4;
+  uint64 size_bytes = 5;
+  double duration_sec = 6;
+  uint32 bit_rate = 7;
+  uint32 sample_rate = 8;
+  uint32 channels = 9;
+  string title = 10;
+  string artist = 11;
+  string album = 12;
+  string comment = 13;
+  repeated ChapterSegment detected_chapters = 14;
+}
+
+message SplitSegmentSpec {
+  uint32 index = 1;
+  string title = 2;
+  double start_sec = 3;
+  double end_sec = 4;
+}
+
+message SplitAudioRequest {
+  string source_path = 1;
+  string output_subdir = 2;
+  string mode = 3;
+  string bitrate = 4;
+  bool mono = 5;
+  repeated SplitSegmentSpec segments = 6;
+  bool generate_playlist = 7;
+  string playlist_name = 8;
+}
+
+message SplitAudioResponse {
+  string output_dir = 1;
+  repeated string created_files = 2;
+  string playlist_path = 3;
+  repeated SyncItemOutcome failed_segments = 4;
+}
+
+// 播放列表曲目与编辑文档
+message PlaylistTrack {
+  string path = 1;
+  string title = 2;
+  int32 duration_sec = 3;
+  bool exists_locally = 4;
+  bool exists_on_device = 5;
+}
+
+message GetPlaylistRequest {
+  string location = 1;
+  string relative_path = 2;
+}
+
+message PlaylistDocument {
+  string name = 1;
+  string location = 2;
+  string relative_path = 3;
+  repeated PlaylistTrack tracks = 4;
+}
+
+message SavePlaylistRequest {
+  string name = 1;
+  repeated PlaylistTrack tracks = 2;
+  bool sync_to_device = 3;
+}
+
+// 外部数据源（QQ音乐 OGG / 网易云 MP3 等）
+message ExternalSourceFile {
+  string source_path = 1;
+  string name = 2;
+  string format = 3;
+  uint64 size = 4;
+  int64 modified_ms = 5;
+  bool supported = 6;
+  bool already_imported = 7;
+}
+
+message ScanExternalSourceRequest {
+  string root_path = 1;
+}
+
+message ScanExternalSourceResponse {
+  string root_path = 1;
+  bool exists = 2;
+  repeated ExternalSourceFile files = 3;
+}
+
+message ImportExternalFilesRequest {
+  repeated string source_paths = 1;
+  string target_subfolder = 2;
+  string bitrate = 3;
+}
+
+message ImportExternalFilesResponse {
+  uint32 total = 1;
+  uint32 succeeded = 2;
+  uint32 failed = 3;
+  repeated SyncItemOutcome outcomes = 4;
+}
+
+// 小宇宙播客单集与统计（兼容既有能力并打通工作区）
+message EpisodeInfo {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string image = 4;
+  double duration = 5;
+  int64 pub_date = 6;
+  int64 play_count = 7;
+  int64 comment_count = 8;
+  bool is_favorited = 9;
+  bool is_finished = 10;
+  string podcast_id = 11;
+  string podcast_title = 12;
+  string podcast_author = 13;
+  string podcast_description = 14;
+  string podcast_image = 15;
+  int64 subscription_count = 16;
+  string audio_eid = 17;
+  string audio_filename = 18;
+  string audio_url = 19;
+  int64 audio_size = 20;
+  string audio_key = 21;
+  string local_path = 22;
+  bool is_downloaded = 23;
+  uint64 local_file_size = 24;
+  string local_file_format = 25;
+  double progress = 26;
+  int64 progress_percent = 27;
+  int64 last_played = 28;
+}
+
+message DbStatistics {
+  int64 audio_file_count = 1;
+  int64 playlist_count = 2;
+  int64 podcast_count = 3;
+  double total_duration = 4;
+}
+
+message XiaoyuzhouUserInfo {
+  string user_id = 1;
+  string db_path = 2;
+  string audio_file_path = 3;
+  string user_storage_path = 4;
+}
+
+message XiaoyuzhouAppInfo {
+  string container_id = 1;
+  string container_path = 2;
+  string documents_path = 3;
+  repeated XiaoyuzhouUserInfo users = 4;
+}
+
+message BatchConversionResult {
+  string file_id = 1;
+  bool success = 2;
+  string output_path = 3;
+  string error = 4;
+}
+
+// 后端实时进度推送事件
+message ProgressEvent {
+  string event_type = 1;
+  string task_id = 2;
+  string title = 3;
+  uint32 current = 4;
+  uint32 total = 5;
+  uint32 percent = 6;
+  string stage = 7;
+  string output_path = 8;
+  string error = 9;
+}
+
+service SwimSyncService {
+  rpc GetWorkspaceConfig(SelectDeviceRequest) returns (WorkspaceConfig);
+  rpc UpdateWorkspaceConfig(WorkspaceConfig) returns (WorkspaceConfig);
+  rpc ListDevices(SelectDeviceRequest) returns (ListDevicesResponse);
+  rpc SelectDevice(SelectDeviceRequest) returns (DeviceSnapshot);
+  rpc ScanLibrary(SelectDeviceRequest) returns (LibrarySnapshot);
+  rpc ScanActiveDevice(SelectDeviceRequest) returns (DeviceSnapshot);
+  rpc ExecuteSync(SyncExecuteRequest) returns (SyncExecuteResponse);
+  rpc ProbeAudio(ProbeAudioRequest) returns (AudioProbeInfo);
+  rpc SplitAudio(SplitAudioRequest) returns (SplitAudioResponse);
+  rpc GetPlaylist(GetPlaylistRequest) returns (PlaylistDocument);
+  rpc SavePlaylist(SavePlaylistRequest) returns (PlaylistDocument);
+  rpc DeleteLocalPlaylist(GetPlaylistRequest) returns (SyncItemOutcome);
+  rpc ScanExternalSource(ScanExternalSourceRequest) returns (ScanExternalSourceResponse);
+  rpc ImportExternalFiles(ImportExternalFilesRequest) returns (ImportExternalFilesResponse);
+}
